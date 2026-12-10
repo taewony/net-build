@@ -1,46 +1,54 @@
 {
-  description = "Network namespace lab flake";
+  description = "Linux Network Namespace Lab";
 
-  inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
+  inputs = {
+    nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
+  };
 
   outputs = { self, nixpkgs }:
-  let
-    system = "x86_64-linux";
-    pkgs = import nixpkgs { inherit system; };
-    layers = import ./layers { inherit pkgs; };
-  in {
-    apps.${system} = {
-
-      # Mission #0: 기본 도구 및 외부 연결 확인
-      mission-0 = layers.mkMissionApp {
-        name = "mission-0";
-        deps = layers.l1;
-        body = ''
-          echo "[Mission #0] 기본 도구 및 외부 연결 확인"
-          require_root
-
-          echo "[*] 'ip' 경로:   $(command -v ip)"
-          echo "[*] 'ping' 경로: $(command -v ping)"
-          echo "[*] 'tcpdump' 경로: $(command -v tcpdump)"
-
-          echo
-          echo "[*] 호스트 네트워크 인터페이스:"
-          ip addr show
-
-          echo
-          echo "[*] nix.org ping 테스트 (3회):"
-          ping -c 3 nix.org
-        '';
+    let
+      system = "x86_64-linux";
+      pkgs = import nixpkgs {
+        inherit system;
       };
 
-      # Mission #1: L2 브리지와 ARP/ICMP 캡처
-      mission-1 = layers.mkMissionApp {
-        name = "mission-1";
-        deps = layers.l1;
-        body = ''
-          echo "[Mission #1] L2 브리지와 ARP/ICMP 캡처"
-          require_root
-          cleanup_all
+      layers = import ./layers/default.nix {
+        inherit pkgs;
+      };
+
+    in {
+      # 실습에 필요한 패키지 모음
+      packages.${system} = {
+        l1 = pkgs.buildEnv {
+          name = "network-l1";
+          paths = layers.l1;
+        };
+
+        l2 = pkgs.buildEnv {
+          name = "network-l2";
+          paths = layers.l2;
+        };
+
+        l3 = pkgs.buildEnv {
+          name = "network-l3";
+          paths = layers.l3;
+        };
+
+        l4 = pkgs.buildEnv {
+          name = "network-l4";
+          paths = layers.l4;
+        };
+
+        # Mission #1
+        mission-1 = layers.mkMissionApp {
+          name = "mission-1";
+          deps = layers.l1;
+
+          body = ''
+            echo "[Mission #1] L2 브리지와 ARP/ICMP 캡처"
+
+            require_root
+            cleanup_all
 
           # 1) 네임스페이스 생성
           mk_ns sw
@@ -85,16 +93,37 @@
           echo
           echo "[*] h1 ARP 테이블:"
           ip netns exec h1 ip neigh
-        '';
+          '';
+        };
+  
+        default = self.packages.${system}.l1;
       };
 
-      # 기본 앱 (선택)
-      default = self.apps.${system}.mission-1;
-    };
+      # 실행 가능한 애플리케이션
+      apps.${system} = {
+        ip = {
+          type = "app";
+          program = "${self.packages.${system}.l1}/bin/ip";
+        };
 
-    # (선택) 개발 셸
-    devShells.${system}.default = pkgs.mkShell {
-      packages = layers.l4;
+        ping = {
+          type = "app";
+          program = "${self.packages.${system}.l1}/bin/ping";
+        };
+      };
+
+      # 개발 환경
+      devShells.${system}.default =
+        pkgs.mkShell {
+          packages = layers.l1;
+        };
+
+      # Flake 자체 검증
+      checks.${system}.default =
+        pkgs.runCommand "network-lab-check" {} ''
+          test -x ${self.packages.${system}.l1}/bin/ip
+          test -x ${self.packages.${system}.l1}/bin/ping
+          touch $out
+        '';
     };
-  };
 }
